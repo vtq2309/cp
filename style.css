@@ -401,3 +401,92 @@ button:focus-visible,
 /* Error toast uses 3000ms in JS */
 .data-toast.error::after { animation-duration: 3s; }
 @keyframes toastTimer { to { transform: scaleX(0); } }
+
+
+/* =====================
+   Scan Barcode (camera) - chỉ dùng cho phần quét mới, không có hiệu ứng động
+   ===================== */
+.scan-button-container { text-align: center; margin-top: 8px; }
+
+.scan-button {
+  padding: 9px 16px;
+  background-color: #28a745;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+.scan-button:hover { background-color: #1e7e34; }
+
+.scan-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.85);
+  z-index: 3000;
+  justify-content: center;
+  align-items: flex-start;
+  overflow-y: auto;
+}
+
+.scan-panel {
+  width: 100%;
+  max-width: 440px;
+  background: #fff;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.scan-top { display: flex; align-items: center; justify-content: space-between; }
+
+.scan-status { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: bold; color: #555; }
+.scan-dot { width: 12px; height: 12px; border-radius: 50%; background: #f0ad4e; display: inline-block; }
+.scan-status.ok  { color: #1b5e20; }
+.scan-status.ok  .scan-dot { background: #28a745; }
+.scan-status.bad { color: #b71c1c; }
+.scan-status.bad .scan-dot { background: #dc3545; }
+
+.scan-close {
+  width: 44px; height: 44px;
+  border: none; border-radius: 50%;
+  background: #eee; color: #333;
+  font-size: 20px; cursor: pointer;
+}
+
+.scan-reader { width: 100%; background: #000; border-radius: 8px; overflow: hidden; min-height: 200px; }
+.scan-reader video { width: 100% !important; display: block; }
+
+.scan-result {
+  border: 2px solid #ddd;
+  border-radius: 10px;
+  padding: 12px;
+  text-align: center;
+  min-height: 120px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.scan-result.ok    { border-color: #28a745; background: #f1fbf3; }
+.scan-result.warn  { border-color: #f0ad4e; background: #fff8e6; }
+.scan-result.error { border-color: #dc3545; background: #fdf0f1; }
+
+.scan-hint        { font-size: 17px; color: #666; }
+.scan-chute-label { font-size: 14px; font-weight: bold; color: #555; letter-spacing: 2px; }
+.scan-chute       { font-size: 72px; font-weight: bold; line-height: 1.05; color: #111; }
+.scan-sub         { font-size: 22px; font-weight: bold; color: #333; margin-top: 4px; }
+.scan-suburb      { font-size: 18px; color: #333; margin-top: 6px; }
+.scan-error       { font-size: 18px; font-weight: bold; color: #b71c1c; margin-top: 4px; }
+.scan-code        { font-size: 13px; color: #888; margin-top: 6px; word-break: break-all; }
+
+.scan-manual { display: flex; gap: 8px; }
+.scan-manual input { flex: 1; width: auto; }
+.scan-manual button {
+  padding: 0 18px;
+  background: #007BFF; color: #fff;
+  border: none; border-radius: 5px;
+  font-size: 16px; font-weight: bold; cursor: pointer;
+}

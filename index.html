@@ -62,6 +62,11 @@
       </div>
     </div>
 
+    <!-- Nút quét barcode bằng camera (tra chute qua EDI) - ẩn khi không có PC nào đăng nhập EDI -->
+    <div class="scan-button-container" style="display:none;">
+      <button type="button" id="scan-open" class="scan-button">&#128247; Scan Barcode</button>
+    </div>
+
     <div id="suggestions"></div>
 
     <!-- KẾT QUẢ: Suburb, Postcode cố định; các field khác render động -->
@@ -98,6 +103,23 @@
     </div>
   </div>
 
+  <!-- Màn hình quét barcode -->
+  <div id="scanOverlay" class="scan-overlay" style="display:none;">
+    <div class="scan-panel">
+      <div class="scan-top">
+        <span id="scan-status" class="scan-status"><span class="scan-dot"></span><span id="scan-status-text">Connecting…</span></span>
+        <button type="button" id="scan-close" class="scan-close" aria-label="Close">&#10005;</button>
+      </div>
+      <div id="scan-reader" class="scan-reader"></div>
+      <div id="scan-result" class="scan-result"></div>
+      <form id="scan-manual" class="scan-manual" autocomplete="off">
+        <input type="text" id="scan-manual-input" placeholder="Or type the barcode" autocapitalize="characters" spellcheck="false">
+        <button type="submit">Go</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <script src="script081025NSW-SydneyZone.js"></script>
 </body>
 </html>
