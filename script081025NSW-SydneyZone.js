@@ -509,11 +509,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const list = scanData || [];
     const sub = String(suburb || '').trim().toUpperCase();
     const pc  = String(postcode || '').trim();
-    const same = (it) => String(it.Suburb || '').trim().toUpperCase() === sub;
-    let hit = list.find(it => same(it) && String(it.Postcode ?? '').trim() === pc);
-    if (hit) return hit;
-    const bySuburb = list.filter(same);                    // postcode lệch: chỉ nhận nếu suburb là duy nhất
-    return bySuburb.length === 1 ? bySuburb[0] : null;
+    if (!sub || !pc) return null;                          // thiếu suburb hoặc postcode -> không tra
+    // Bắt buộc khớp CẢ suburb LẪN postcode mới cho kết quả
+    return list.find(it =>
+      String(it.Suburb || '').trim().toUpperCase() === sub &&
+      String(it.Postcode ?? '').trim() === pc
+    ) || null;
   }
 
   function onLookupResult(m) {
