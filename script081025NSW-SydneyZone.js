@@ -356,7 +356,10 @@ document.addEventListener('DOMContentLoaded', () => {
   // =====================================================================
   const RELAY_WS     = 'wss://pair-scanner-relay.vtq2309.workers.dev/ws';
   const LOOKUP_ROOM  = 'CPSuburbLookupPemulwuy2026';      // giống Config.LookupRoom trong PairScanner.cs
-  const LOOKUP_TIMEOUT_MS = 15000;
+  const PER_TRY_TIMEOUT_MS = 9000;                        // chờ 1 nguồn (app hoặc ext) trả lời trước khi thử nguồn kia
+  // Thứ tự nguồn tra EDI: 'app' = PairScanner trên PC, 'ext' = extension Chrome.
+  // Muốn ưu tiên extension (Chrome gần như luôn đăng nhập EDI) thì đổi thành ['ext','app'].
+  const PROVIDER_ORDER = ['app', 'ext'];
   const SAME_CODE_IGNORE_MS = 4000;                       // camera đọc lại cùng 1 nhãn -> bỏ qua trong 4 giây
 
   const scanOpenBtn   = document.getElementById('scan-open');
@@ -371,16 +374,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const deviceId = 'w' + Math.random().toString(36).slice(2, 12);
   let ws = null, wsPing = null, wsRetry = null;
-  let ediOnline = 0;
+  let ediApp = 0, ediExt = 0;                             // số nguồn EDI đang online theo loại
+  const ediTotal = () => ediApp + ediExt;
   let scanner = null;
   let scanOpen = false;
   let lastCode = '', lastCodeAt = 0;
-  let pendingId = null, pendingTimer = null;
+  let pending = null, pendingTimer = null;                // pending = { id, code, order, idx }
 
   // Nút Scan Barcode chỉ hiện khi có ít nhất 1 PC đang đăng nhập EDI
   function updateScanButton() {
     if (!scanBtnWrap) return;
-    const ready = !!ws && ws.readyState === 1 && ediOnline > 0;
+    const ready = !!ws && ws.readyState === 1 && ediTotal() > 0;
     scanBtnWrap.style.display = ready ? 'block' : 'none';
   }
 
@@ -418,10 +422,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if (ev.data === 'pong') return;
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'edi') {
-        ediOnline = Number(m.online) || 0;
+        if (m.app === undefined && m.ext === undefined) {   // worker đời cũ chỉ gửi "online"
+          ediApp = Number(m.online) || 0; ediExt = 0;
+        } else {
+          ediApp = Number(m.app) || 0; ediExt = Number(m.ext) || 0;
+        }
         updateScanButton();
-        if (ediOnline > 0) setScanStatus('ok', 'Lookup ready');
-        else setScanStatus('bad', 'Lookup PC offline – type the suburb instead');
+        if (ediTotal() > 0) setScanStatus('ok', 'Lookup ready');
+        else setScanStatus('bad', 'Lookup source offline – type the suburb instead');
       } else if (m.t === 'result') {
         onLookupResult(m);
       }
@@ -429,7 +437,7 @@ document.addEventListener('DOMContentLoaded', () => {
     sock.onclose = () => {
       if (ws === sock) ws = null;
       clearInterval(wsPing); wsPing = null;
-      ediOnline = 0;
+      ediApp = 0; ediExt = 0;
       updateScanButton();
       setScanStatus('bad', 'No connection – retrying…');
       wsScheduleRetry();
@@ -443,72 +451,108 @@ document.addEventListener('DOMContentLoaded', () => {
     wsRetry = setTimeout(wsConnect, 3000);
   }
 
-  // ---------- Tra cứu ----------
+  // ---------- Tra cứu (có nguồn dự phòng) ----------
   function lookupCode(code) {
     code = String(code || '').trim();
     if (!code) return;
     const now = Date.now();
     if (code === lastCode && now - lastCodeAt < SAME_CODE_IGNORE_MS) return;
-    if (pendingId) return;                                  // đang chờ kết quả mã trước
+    if (pending) return;                                    // đang chờ kết quả mã trước
     lastCode = code; lastCodeAt = now;
 
     if (!ws || ws.readyState !== 1) { showScanError(code, 'No connection to the lookup server – try again'); return; }
-    if (ediOnline <= 0) { showScanError(code, 'Lookup PC offline – type the suburb on the main screen'); return; }
+    // Chỉ dùng những nguồn đang online, theo đúng thứ tự ưu tiên
+    const order = PROVIDER_ORDER.filter(k => (k === 'app' ? ediApp : ediExt) > 0);
+    if (order.length === 0) { showScanError(code, 'Lookup source offline – type the suburb on the main screen'); return; }
 
-    pendingId = 'q' + now.toString(36) + Math.random().toString(36).slice(2, 6);
     showScanBusy(code);
-    try { ws.send(JSON.stringify({ t: 'lookup', id: pendingId, code })); } catch (e) {}
-    clearTimeout(pendingTimer);
-    pendingTimer = setTimeout(() => {
-      pendingId = null;
-      showScanError(code, 'No answer from the lookup PC – try again');
-    }, LOOKUP_TIMEOUT_MS);
+    startLookup(code, order, 0);
   }
 
-  function findItem(suburb, postcode) {
+  function startLookup(code, order, idx) {
+    const prefer = order[idx];
+    const id = 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    pending = { id, code, order, idx };
+    try { ws.send(JSON.stringify({ t: 'lookup', id, code, prefer })); } catch (e) {}
+    clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(() => advanceOrFail(id, 'No answer from the lookup source', true), PER_TRY_TIMEOUT_MS);
+  }
+
+  // Thử nguồn kế tiếp nếu nguồn hiện tại không lấy được dữ liệu (logout/lỗi/không trả lời),
+  // còn "không tìm thấy barcode" thì dừng luôn (nguồn kia cũng cho kết quả như vậy).
+  function advanceOrFail(id, msg, retryable) {
+    if (!pending || pending.id !== id) return;
+    clearTimeout(pendingTimer);
+    const p = pending;
+    if (retryable && p.idx + 1 < p.order.length) {
+      startLookup(p.code, p.order, p.idx + 1);
+      return;
+    }
+    pending = null;
+    showScanError(p.code, msg);
+  }
+
+  // Quét luôn tra trên data NSW - All (dataNSW.json) để phủ nhiều suburb hơn, và trả về SortCode.
+  // Độc lập với dropdown trên màn hình chính.
+  let scanData = null, scanDataLoading = null;
+  function ensureScanData() {
+    if (scanData) return Promise.resolve(scanData);
+    if (scanDataLoading) return scanDataLoading;
+    scanDataLoading = fetch(DATA_URLS['NSW'], { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : [])
+      .then(json => { scanData = Array.isArray(json) ? json : []; scanDataLoading = null; return scanData; })
+      .catch(() => { scanDataLoading = null; return null; });   // cho phép thử lại lần sau
+    return scanDataLoading;
+  }
+
+  function findScanItem(suburb, postcode) {
+    const list = scanData || [];
     const sub = String(suburb || '').trim().toUpperCase();
     const pc  = String(postcode || '').trim();
     const same = (it) => String(it.Suburb || '').trim().toUpperCase() === sub;
-    let hit = data.find(it => same(it) && String(it.Postcode ?? '').trim() === pc);
+    let hit = list.find(it => same(it) && String(it.Postcode ?? '').trim() === pc);
     if (hit) return hit;
-    const bySuburb = data.filter(same);                    // postcode lệch: chỉ nhận nếu suburb là duy nhất
+    const bySuburb = list.filter(same);                    // postcode lệch: chỉ nhận nếu suburb là duy nhất
     return bySuburb.length === 1 ? bySuburb[0] : null;
   }
 
   function onLookupResult(m) {
-    if (!pendingId || m.id !== pendingId) return;
-    const code = lastCode;
-    pendingId = null;
+    if (!pending || m.id !== pending.id) return;
+    const code = pending.code;
+
+    if (!m.ok) { advanceOrFail(m.id, m.msg || 'Not found', m.retry === true); return; }
+
+    pending = null;
     clearTimeout(pendingTimer);
+    renderScanOk(code, m.suburb, m.postcode);
+  }
 
-    if (!m.ok) { showScanError(code, m.msg || 'Not found'); return; }
-
-    const item = findItem(m.suburb, m.postcode);
+  async function renderScanOk(code, suburb, postcode) {
+    await ensureScanData();
+    if (!scanData) {                                       // chưa tải được data NSW
+      showScanError(code, 'Suburb data not loaded – scan again in a moment');
+      return;
+    }
+    const item = findScanItem(suburb, postcode);
     if (!item) {
       scanResult.className = 'scan-result warn';
       scanResult.innerHTML =
-        `<div class="scan-suburb">${esc(m.suburb)} ${esc(m.postcode)}</div>` +
-        `<div class="scan-error">Not in ${esc(currentStateLabel || 'this')} list</div>` +
+        `<div class="scan-suburb">${esc(suburb)} ${esc(postcode)}</div>` +
+        `<div class="scan-error">Not in NSW list</div>` +
         `<div class="scan-code">${esc(code)}</div>`;
       return;
     }
 
     const has = (v) => v != null && String(v).trim() !== '';
-    const big   = has(item.Chute) ? item.Chute : (has(item.SortCode) ? item.SortCode : '–');
-    const label = has(item.Chute) ? 'CHUTE' : (has(item.SortCode) ? 'SORT CODE' : '');
-    const sub = [];
-    if (has(item.Run))  sub.push(`Run ${esc(item.Run)}`);
-    if (has(item.Zone)) sub.push(`Zone ${esc(item.Zone)}`);
+    const big = has(item.SortCode) ? item.SortCode : '–';
 
     scanResult.className = 'scan-result ok';
     scanResult.innerHTML =
-      `<div class="scan-chute-label">${label}</div>` +
+      `<div class="scan-chute-label">SORT CODE</div>` +
       `<div class="scan-chute">${esc(big)}</div>` +
-      (sub.length ? `<div class="scan-sub">${sub.join(' &middot; ')}</div>` : '') +
       `<div class="scan-suburb">${esc(item.Suburb)} ${esc(item.Postcode)}</div>` +
       `<div class="scan-code">${esc(code)}</div>`;
 
-    showItem(item);                                        // hiện luôn ở màn hình chính
     try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) {}
   }
 
@@ -550,16 +594,17 @@ document.addEventListener('DOMContentLoaded', () => {
   function openScan() {
     if (scanOpen) return;
     scanOpen = true;
-    lastCode = ''; lastCodeAt = 0; pendingId = null;
+    lastCode = ''; lastCodeAt = 0; pending = null;
     scanOverlay.style.display = 'flex';
     showScanHint();
+    ensureScanData();                                      // tải sẵn data NSW - All cho phần quét
     wsConnect();
     startCamera();
   }
 
   function closeScan() {
     scanOpen = false;
-    clearTimeout(pendingTimer); pendingId = null;
+    clearTimeout(pendingTimer); pending = null;
     scanOverlay.style.display = 'none';
     stopCamera();
   }
