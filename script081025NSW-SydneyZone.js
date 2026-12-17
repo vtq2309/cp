@@ -628,7 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const F = Html5QrcodeSupportedFormats;
     const makeScanner = () => new Html5Qrcode('scan-reader', {
       verbose: false,
-      formatsToSupport: [F.CODE_128],                                   // chỉ Code 128 -> giải mã nhanh & nhạy hơn
+      formatsToSupport: [F.CODE_128, F.CODE_39],                        // nhãn CP có cả Code 128 (OneFlo) lẫn Code 39 (MachShip)
       experimentalFeatures: { useBarCodeDetectorIfSupported: true },   // Android: dùng bộ giải mã có sẵn (nhanh hơn nhiều)
     });
     const scanConfig = {
@@ -637,24 +637,27 @@ document.addEventListener('DOMContentLoaded', () => {
       qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(w, h) * 0.42) }),
     };
     const onScan = (text) => lookupCode(text);
-    // iOS Safari dễ từ chối khi ép độ phân giải/lấy nét lúc mở camera.
-    // -> Thử cấu hình phân giải cao trước; nếu không mở được thì lùi về cấu hình cơ bản (luôn mở được).
-    const rich  = { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } };
-    const basic = { facingMode: 'environment' };
-    try {
-      scanner = makeScanner();
+    // Thử lần lượt, mở được cấu hình nào thì dùng cấu hình đó:
+    //   1) Nét cao + lấy nét liên tục  -> nhạy nhất (như v11)
+    //   2) Nét cao                      -> khi iPhone không nhận lấy nét
+    //   3) Cơ bản                       -> luôn mở được
+    const attempts = [
+      { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] },
+      { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+      { facingMode: 'environment' },
+    ];
+    for (let i = 0; i < attempts.length; i++) {
       try {
-        await scanner.start(rich, scanConfig, onScan, () => {});
-      } catch (e1) {
-        try { scanner.clear(); } catch (e) {}
         scanner = makeScanner();
-        await scanner.start(basic, scanConfig, onScan, () => {});
+        await scanner.start(attempts[i], scanConfig, onScan, () => {});
+        applyFocus();                                                 // ép lấy nét liên tục sau khi chạy (nếu máy hỗ trợ)
+        return;                                                       // mở được -> xong
+      } catch (e) {
+        try { if (scanner) scanner.clear(); } catch (_) {}
+        scanner = null;
       }
-      applyFocus();                                                   // ép lấy nét liên tục sau khi camera chạy (nếu hỗ trợ)
-    } catch (e) {
-      scanner = null;
-      showScanError('', 'Cannot open the camera. Allow camera access, or type the barcode below.');
     }
+    showScanError('', 'Cannot open the camera. Allow camera access, or type the barcode below.');
   }
 
   // Một số máy chỉ nhận focusMode sau khi camera đã chạy -> áp lại qua track
@@ -676,6 +679,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!s) return;
     try { await s.stop(); } catch (e) {}
     try { s.clear(); } catch (e) {}
+    await new Promise(r => setTimeout(r, 300));                       // cho iOS giải phóng camera trước khi mở lại
   }
 
   function openScan() {
