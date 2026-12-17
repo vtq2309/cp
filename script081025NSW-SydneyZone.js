@@ -625,31 +625,32 @@ document.addEventListener('DOMContentLoaded', () => {
       showScanError('', 'Camera scanner failed to load – check the internet connection');
       return;
     }
+    const F = Html5QrcodeSupportedFormats;
+    const makeScanner = () => new Html5Qrcode('scan-reader', {
+      verbose: false,
+      formatsToSupport: [F.CODE_128],                                   // chỉ Code 128 -> giải mã nhanh & nhạy hơn
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true },   // Android: dùng bộ giải mã có sẵn (nhanh hơn nhiều)
+    });
+    const scanConfig = {
+      fps: 12,
+      disableFlip: true,                                              // nhãn không bị lật -> bỏ quét ảnh gương cho nhanh
+      qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(w, h) * 0.42) }),
+    };
+    const onScan = (text) => lookupCode(text);
+    // iOS Safari dễ từ chối khi ép độ phân giải/lấy nét lúc mở camera.
+    // -> Thử cấu hình phân giải cao trước; nếu không mở được thì lùi về cấu hình cơ bản (luôn mở được).
+    const rich  = { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } };
+    const basic = { facingMode: 'environment' };
     try {
-      const F = Html5QrcodeSupportedFormats;
-      scanner = new Html5Qrcode('scan-reader', {
-        verbose: false,
-        formatsToSupport: [F.CODE_128],                                   // chỉ Code 128 -> giải mã nhanh & nhạy hơn
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },   // Android: dùng bộ giải mã có sẵn (nhanh hơn nhiều)
-      });
-      // Xin camera độ phân giải cao + lấy nét liên tục để thấy rõ vạch barcode mỏng
-      const camConfig = {
-        facingMode: 'environment',
-        width:  { ideal: 1920 },
-        height: { ideal: 1080 },
-        advanced: [{ focusMode: 'continuous' }],
-      };
-      await scanner.start(
-        camConfig,
-        {
-          fps: 12,
-          disableFlip: true,                                            // nhãn không bị lật -> bỏ quét ảnh gương cho nhanh
-          qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(w, h) * 0.42) }),
-        },
-        (text) => lookupCode(text),
-        () => {}
-      );
-      applyFocus();                                                     // ép lấy nét liên tục nếu máy hỗ trợ
+      scanner = makeScanner();
+      try {
+        await scanner.start(rich, scanConfig, onScan, () => {});
+      } catch (e1) {
+        try { scanner.clear(); } catch (e) {}
+        scanner = makeScanner();
+        await scanner.start(basic, scanConfig, onScan, () => {});
+      }
+      applyFocus();                                                   // ép lấy nét liên tục sau khi camera chạy (nếu hỗ trợ)
     } catch (e) {
       scanner = null;
       showScanError('', 'Cannot open the camera. Allow camera access, or type the barcode below.');
