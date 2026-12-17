@@ -417,10 +417,22 @@ document.addEventListener('DOMContentLoaded', () => {
       osc.type = 'square';
       osc.frequency.value = freq;
       gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.6, t + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       osc.connect(gain); gain.connect(ctx.destination);
       osc.start(t); osc.stop(t + dur + 0.02);
+    } catch (e) {}
+  }
+  // iPhone: resume() thôi chưa chắc mở loa; phát 1 đoạn âm câm ngay trong cử chỉ chạm để mở khoá chắc chắn.
+  function unlockAudio() {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      const buf = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
     } catch (e) {}
   }
   function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
@@ -617,22 +629,45 @@ document.addEventListener('DOMContentLoaded', () => {
       const F = Html5QrcodeSupportedFormats;
       scanner = new Html5Qrcode('scan-reader', {
         verbose: false,
-        formatsToSupport: [F.CODE_128, F.CODE_39, F.QR_CODE, F.DATA_MATRIX],
-        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        formatsToSupport: [F.CODE_128],                                   // chỉ Code 128 -> giải mã nhanh & nhạy hơn
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },   // Android: dùng bộ giải mã có sẵn (nhanh hơn nhiều)
       });
+      // Xin camera độ phân giải cao + lấy nét liên tục để thấy rõ vạch barcode mỏng
+      const camConfig = {
+        facingMode: 'environment',
+        width:  { ideal: 1920 },
+        height: { ideal: 1080 },
+        advanced: [{ focusMode: 'continuous' }],
+      };
       await scanner.start(
-        { facingMode: 'environment' },
+        camConfig,
         {
-          fps: 10,
-          qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(Math.min(w, h) * 0.45) }),
+          fps: 12,
+          disableFlip: true,                                            // nhãn không bị lật -> bỏ quét ảnh gương cho nhanh
+          qrbox: (w, h) => ({ width: Math.floor(w * 0.92), height: Math.floor(Math.min(w, h) * 0.42) }),
         },
         (text) => lookupCode(text),
         () => {}
       );
+      applyFocus();                                                     // ép lấy nét liên tục nếu máy hỗ trợ
     } catch (e) {
       scanner = null;
       showScanError('', 'Cannot open the camera. Allow camera access, or type the barcode below.');
     }
+  }
+
+  // Một số máy chỉ nhận focusMode sau khi camera đã chạy -> áp lại qua track
+  function applyFocus() {
+    try {
+      const video = document.querySelector('#scan-reader video');
+      const track = video && video.srcObject && video.srcObject.getVideoTracks
+        ? video.srcObject.getVideoTracks()[0] : null;
+      if (!track || !track.getCapabilities) return;
+      const caps = track.getCapabilities();
+      if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) {
+        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      }
+    } catch (e) {}
   }
 
   async function stopCamera() {
@@ -648,7 +683,7 @@ document.addEventListener('DOMContentLoaded', () => {
     lastCode = ''; lastCodeAt = 0; pending = null;
     scanOverlay.style.display = 'flex';
     showScanHint();
-    ensureAudio();                                         // mở khoá âm thanh ngay khi bấm (iPhone cần cử chỉ chạm)
+    unlockAudio();                                         // mở khoá âm thanh ngay khi bấm (iPhone cần cử chỉ chạm)
     ensureScanData();                                      // tải sẵn data NSW - All cho phần quét
     wsConnect();
     startCamera();
