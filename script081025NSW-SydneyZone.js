@@ -397,6 +397,36 @@ document.addEventListener('DOMContentLoaded', () => {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
   }
 
+  // ---------- Âm thanh + rung báo kết quả ----------
+  // Tiếng bíp chạy được cả iPhone lẫn Android (Web Audio). iPhone không hỗ trợ rung nên bíp là chính.
+  let audioCtx = null;
+  function ensureAudio() {
+    try {
+      if (!audioCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) audioCtx = new AC(); }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    } catch (e) { audioCtx = null; }
+    return audioCtx;
+  }
+  function beep(freq, dur) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    try {
+      const t = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(t); osc.stop(t + dur + 0.02);
+    } catch (e) {}
+  }
+  function vibrate(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern); } catch (e) {} }
+  function signalOk()    { beep(1500, 0.12); vibrate(80); }          // thành công: bíp cao, rung ngắn
+  function signalFail()  { beep(400, 0.25);  vibrate([60, 40, 60]); } // không ra: bíp trầm, rung 2 nhịp
+
   function showScanHint() {
     scanResult.className = 'scan-result';
     scanResult.innerHTML = `<div class="scan-hint">Point the camera at the parcel barcode</div>`;
@@ -408,6 +438,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function showScanError(code, msg) {
     scanResult.className = 'scan-result error';
     scanResult.innerHTML = `<div class="scan-error">${esc(msg)}</div>` + (code ? `<div class="scan-code">${esc(code)}</div>` : '');
+    signalFail();
   }
 
   // ---------- WebSocket tới relay ----------
@@ -558,6 +589,7 @@ document.addEventListener('DOMContentLoaded', () => {
         `<div class="scan-suburb">${esc(suburb)} ${esc(postcode)}</div>` +
         `<div class="scan-error">Not in NSW or All list</div>` +
         `<div class="scan-code">${esc(code)}</div>`;
+      signalFail();
       return;
     }
 
@@ -572,7 +604,7 @@ document.addEventListener('DOMContentLoaded', () => {
       `<div class="scan-suburb">${esc(item.Suburb)}${st} ${esc(item.Postcode)}</div>` +
       `<div class="scan-code">${esc(code)}</div>`;
 
-    try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) {}
+    signalOk();
   }
 
   // ---------- Camera ----------
@@ -616,6 +648,7 @@ document.addEventListener('DOMContentLoaded', () => {
     lastCode = ''; lastCodeAt = 0; pending = null;
     scanOverlay.style.display = 'flex';
     showScanHint();
+    ensureAudio();                                         // mở khoá âm thanh ngay khi bấm (iPhone cần cử chỉ chạm)
     ensureScanData();                                      // tải sẵn data NSW - All cho phần quét
     wsConnect();
     startCamera();
