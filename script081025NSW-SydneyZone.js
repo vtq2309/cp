@@ -494,24 +494,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Quét luôn tra trên data NSW - All (dataNSW.json) để phủ nhiều suburb hơn, và trả về SortCode.
   // Độc lập với dropdown trên màn hình chính.
-  let scanData = null, scanDataLoading = null;
-  function ensureScanData() {
-    if (scanData) return Promise.resolve(scanData);
-    if (scanDataLoading) return scanDataLoading;
-    scanDataLoading = fetch(DATA_URLS['NSW'], { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : [])
-      .then(json => { scanData = Array.isArray(json) ? json : []; scanDataLoading = null; return scanData; })
-      .catch(() => { scanDataLoading = null; return null; });   // cho phép thử lại lần sau
-    return scanDataLoading;
+  // Tải data cho phần quét theo yêu cầu. NSW nhẹ nên tải khi mở; All lớn (cả nước) nên chỉ tải khi NSW không có.
+  function makeLoader(urlKey) {
+    let arr = null, loading = null;
+    return {
+      get: () => arr,
+      ensure: () => {
+        if (arr) return Promise.resolve(arr);
+        if (loading) return loading;
+        loading = fetch(DATA_URLS[urlKey], { cache: 'no-store' })
+          .then(r => r.ok ? r.json() : [])
+          .then(json => { arr = Array.isArray(json) ? json : []; loading = null; return arr; })
+          .catch(() => { loading = null; return null; });   // cho phép thử lại lần sau
+        return loading;
+      }
+    };
   }
+  const nswLoader = makeLoader('NSW');
+  const allLoader = makeLoader('ALL');
+  const ensureScanData = () => nswLoader.ensure();          // giữ tên cũ: tải sẵn NSW khi mở màn hình quét
 
-  function findScanItem(suburb, postcode) {
-    const list = scanData || [];
-    const sub = String(suburb || '').trim().toUpperCase();
-    const pc  = String(postcode || '').trim();
-    if (!sub || !pc) return null;                          // thiếu suburb hoặc postcode -> không tra
-    // Bắt buộc khớp CẢ suburb LẪN postcode mới cho kết quả
-    return list.find(it =>
+  // Khớp CẢ suburb LẪN postcode trong một danh sách
+  function matchIn(list, sub, pc) {
+    return (list || []).find(it =>
       String(it.Suburb || '').trim().toUpperCase() === sub &&
       String(it.Postcode ?? '').trim() === pc
     ) || null;
@@ -529,29 +534,42 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function renderScanOk(code, suburb, postcode) {
-    await ensureScanData();
-    if (!scanData) {                                       // chưa tải được data NSW
+    const sub = String(suburb || '').trim().toUpperCase();
+    const pc  = String(postcode || '').trim();
+
+    // 1) Tìm trong NSW trước
+    await nswLoader.ensure();
+    let item = matchIn(nswLoader.get(), sub, pc);
+
+    // 2) Không có trong NSW -> tìm tiếp trong All (cả nước)
+    if (!item) {
+      await allLoader.ensure();
+      item = matchIn(allLoader.get(), sub, pc);
+    }
+
+    if (!nswLoader.get() && !allLoader.get()) {             // không tải được data nào
       showScanError(code, 'Suburb data not loaded – scan again in a moment');
       return;
     }
-    const item = findScanItem(suburb, postcode);
+
     if (!item) {
       scanResult.className = 'scan-result warn';
       scanResult.innerHTML =
         `<div class="scan-suburb">${esc(suburb)} ${esc(postcode)}</div>` +
-        `<div class="scan-error">Not in NSW list</div>` +
+        `<div class="scan-error">Not in NSW or All list</div>` +
         `<div class="scan-code">${esc(code)}</div>`;
       return;
     }
 
     const has = (v) => v != null && String(v).trim() !== '';
     const big = has(item.SortCode) ? item.SortCode : '–';
+    const st  = has(item.State) && String(item.State).trim().toUpperCase() !== 'NSW' ? ' ' + esc(item.State) : '';
 
     scanResult.className = 'scan-result ok';
     scanResult.innerHTML =
       `<div class="scan-chute-label">SORT CODE</div>` +
       `<div class="scan-chute">${esc(big)}</div>` +
-      `<div class="scan-suburb">${esc(item.Suburb)} ${esc(item.Postcode)}</div>` +
+      `<div class="scan-suburb">${esc(item.Suburb)}${st} ${esc(item.Postcode)}</div>` +
       `<div class="scan-code">${esc(code)}</div>`;
 
     try { if (navigator.vibrate) navigator.vibrate(80); } catch (e) {}
