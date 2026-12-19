@@ -689,7 +689,10 @@ document.addEventListener('DOMContentLoaded', () => {
     scanOverlay.style.display = 'flex';
     showScanHint();
     unlockAudio();                                         // mở khoá âm thanh ngay khi bấm (iPhone cần cử chỉ chạm)
-    ensureScanData();                                      // tải sẵn data NSW - All cho phần quét
+    // Tải sẵn CẢ dataNSW và dataAll ngay khi mở (lúc người dùng đang canh camera),
+    // để khi khớp barcode là tra ra ngay, không phải chờ tải file.
+    nswLoader.ensure();
+    allLoader.ensure();
     wsConnect();
     startCamera();
   }
